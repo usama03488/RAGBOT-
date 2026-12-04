@@ -14,7 +14,7 @@ if not groq_api_key:
 
 # 3. Initialize Groq chat model
 llm = ChatGroq(
-    model="llama-3.3-70b-versatile",
+    model="openai/gpt-oss-20b",
     temperature=0,
     api_key=groq_api_key
 )
