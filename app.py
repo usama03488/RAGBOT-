@@ -1,6 +1,7 @@
 
 import streamlit as st
-from rag import ask_question
+
+from agent import ask_agent
 
 
 # ==========================================
@@ -21,9 +22,9 @@ st.set_page_config(
 st.title("🤖 RAGBot")
 
 st.write(
-    "Your conversational AI assistant. "
-    "Ask questions about your PDF and continue "
-    "the conversation with follow-up questions."
+    "Your Agentic Knowledge Assistant. "
+    "Ask questions about your PDF, perform calculations, "
+    "or ask general questions."
 )
 
 st.divider()
@@ -47,44 +48,13 @@ for message in st.session_state.messages:
 
         st.markdown(message["content"])
 
-        # Display source documents
-        if message["role"] == "assistant":
-
-            sources = message.get("sources", [])
-
-            if sources:
-
-                with st.expander("📚 View Source Documents"):
-
-                    for i, doc in enumerate(sources, start=1):
-
-                        st.markdown(f"**Source Document {i}**")
-
-                        st.write(
-                            "File:",
-                            doc.metadata.get("source", "Unknown")
-                        )
-
-                        page = doc.metadata.get("page", "Unknown")
-
-                        if isinstance(page, int):
-                            page += 1
-
-                        st.write("Page:", page)
-
-                        st.write("Retrieved Content:")
-
-                        st.write(doc.page_content)
-
-                        st.divider()
-
 
 # ==========================================
 # 5. Chat Input
 # ==========================================
 
 question = st.chat_input(
-    "Ask something about your document..."
+    "Ask me anything..."
 )
 
 
@@ -94,95 +64,90 @@ question = st.chat_input(
 
 if question:
 
-    # Create conversation history BEFORE adding
-    # the current question.
+    # --------------------------------------
+    # Build conversation context
+    # --------------------------------------
 
-    chat_history = [
-        {
-            "role": message["role"],
-            "content": message["content"]
-        }
-        for message in st.session_state.messages
-    ]
+    chat_history = ""
 
-    # Store user message
+    for message in st.session_state.messages:
+
+        role = message["role"].capitalize()
+
+        content = message["content"]
+
+        chat_history += f"{role}: {content}\n"
+
+    # Combine previous conversation with
+    # the current question
+
+    contextualized_question = f"""
+    Previous conversation:
+
+    {chat_history if chat_history else "No previous conversation."}
+
+    Current user question:
+    {question}
+
+    Answer the current question using the previous
+    conversation as context when relevant.
+    """
+
+    # --------------------------------------
+    # Store and display user message
+    # --------------------------------------
+
     st.session_state.messages.append({
         "role": "user",
         "content": question
     })
 
-    # Display user message
     with st.chat_message("user"):
+
         st.markdown(question)
 
-    # Generate assistant response
+    # --------------------------------------
+    # Generate Agent Response
+    # --------------------------------------
+
     with st.chat_message("assistant"):
 
         with st.spinner(
-            "Understanding conversation and searching documents..."
+            "Thinking... Searching knowledge base or executing tools..."
         ):
 
             try:
 
-                # Pass current question and previous history
-                result = ask_question(
-                    question=question,
-                    chat_history=chat_history
+                # Communicate with the agent
+                response = ask_agent(
+                    contextualized_question
                 )
 
-                answer = result["answer"]
+                # Extract final assistant response
+                answer = response.content
 
-                sources = result["source_documents"]
+                # Handle empty response
+                if not answer:
+                    answer = "I couldn't generate a response. Please try again."
 
-                # Display answer
+                # Display final response
                 st.markdown(answer)
-
-                # Display retrieved sources
-                if sources:
-
-                    with st.expander("📚 View Source Documents"):
-
-                        for i, doc in enumerate(sources, start=1):
-
-                            st.markdown(
-                                f"**Source Document {i}**"
-                            )
-
-                            st.write(
-                                "File:",
-                                doc.metadata.get("source", "Unknown")
-                            )
-
-                            page = doc.metadata.get("page", "Unknown")
-
-                            if isinstance(page, int):
-                                page += 1
-
-                            st.write("Page:", page)
-
-                            st.write("Retrieved Content:")
-
-                            st.write(doc.page_content)
-
-                            st.divider()
 
                 # Store assistant response
                 st.session_state.messages.append({
                     "role": "assistant",
-                    "content": answer,
-                    "sources": sources
+                    "content": answer
                 })
 
             except Exception as e:
 
-                error_message = f"Something went wrong: {e}"
+                error_message = f"Something went wrong: {str(e)}"
 
                 st.error(error_message)
 
                 st.session_state.messages.append({
                     "role": "assistant",
-                    "content": error_message,
-                    "sources": []
+                    "content": error_message
                 })
 
 

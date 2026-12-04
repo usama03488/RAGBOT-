@@ -1,13 +1,29 @@
 
 import ast
-import math
 import operator
+from functools import lru_cache
 
 from langchain_core.tools import tool
+from langchain_community.vectorstores import FAISS
+from langchain_huggingface import HuggingFaceEmbeddings
 
 
-# Supported mathematical operations
-OPERATORS = {
+# ==========================================
+# 1. Configuration
+# ==========================================
+
+VECTORSTORE_PATH = "faiss_index"
+
+EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+
+TOP_K = 4
+
+
+# ==========================================
+# 2. Calculator Tool
+# ==========================================
+
+ALLOWED_OPERATORS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
     ast.Mult: operator.mul,
@@ -15,62 +31,36 @@ OPERATORS = {
     ast.FloorDiv: operator.floordiv,
     ast.Mod: operator.mod,
     ast.Pow: operator.pow,
-    ast.UAdd: operator.pos,
     ast.USub: operator.neg,
+    ast.UAdd: operator.pos
 }
 
 
-def safe_evaluate(node):
-    """
-    Safely evaluate a mathematical expression
-    using Python's Abstract Syntax Tree (AST).
-    """
+def safe_calculate(node):
 
-    # Numbers
-    if isinstance(node, ast.Constant):
-        if isinstance(node.value, bool) or not isinstance(
-            node.value, (int, float)
-        ):
-            raise ValueError("Only numeric values are allowed.")
-
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
 
-    # Binary operations: +, -, *, /, etc.
     elif isinstance(node, ast.BinOp):
 
-        operator_type = type(node.op)
+        op = type(node.op)
 
-        if operator_type not in OPERATORS:
+        if op not in ALLOWED_OPERATORS:
             raise ValueError("Unsupported mathematical operator.")
 
-        left = safe_evaluate(node.left)
-        right = safe_evaluate(node.right)
+        left = safe_calculate(node.left)
+        right = safe_calculate(node.right)
 
-        # Prevent excessively large exponent calculations
-        if isinstance(node.op, ast.Pow) and abs(right) > 100:
-            raise ValueError("Exponent is too large.")
+        return ALLOWED_OPERATORS[op](left, right)
 
-        result = OPERATORS[operator_type](left, right)
-
-        if isinstance(result, float) and not math.isfinite(result):
-            raise ValueError("Result is too large or invalid.")
-
-        if isinstance(result, int) and result.bit_length() > 1024:
-            raise ValueError("Result is too large.")
-
-        return result
-
-    # Unary operations: -5, +5
     elif isinstance(node, ast.UnaryOp):
 
-        operator_type = type(node.op)
+        op = type(node.op)
 
-        if operator_type not in OPERATORS:
+        if op not in ALLOWED_OPERATORS:
             raise ValueError("Unsupported unary operator.")
 
-        value = safe_evaluate(node.operand)
-
-        return OPERATORS[operator_type](value)
+        return ALLOWED_OPERATORS[op](safe_calculate(node.operand))
 
     else:
         raise ValueError("Invalid mathematical expression.")
@@ -79,40 +69,107 @@ def safe_evaluate(node):
 @tool
 def calculator(expression: str) -> str:
     """
-    Evaluate a mathematical expression safely.
+    Perform mathematical calculations.
 
-    Use this tool when the user asks for calculations involving
-    addition, subtraction, multiplication, division, powers,
-    modulo, or parentheses.
+    Use this tool for addition, subtraction, multiplication,
+    division, percentages, and other arithmetic calculations.
 
-    Examples:
-    - 10 + 20
-    - 50 * 4
-    - (100 + 50) / 3
-    - 2 ** 5
+    Args:
+        expression: Mathematical expression to calculate.
     """
 
     try:
-        if not expression or len(expression) > 200:
-            return "Error: Expression is empty or too long."
-
-        # Parse the expression into an AST
         parsed_expression = ast.parse(expression, mode="eval")
 
-        # Limit expression complexity
-        if sum(1 for _ in ast.walk(parsed_expression)) > 100:
-            return "Error: Expression is too complex."
+        result = safe_calculate(parsed_expression.body)
 
-        # Safely evaluate the AST
-        result = safe_evaluate(parsed_expression.body)
+        return str(result)
 
-        return f"Result: {result}"
+    except Exception as e:
+        return f"Calculation error: {str(e)}"
 
-    except ZeroDivisionError:
-        return "Error: Division by zero is not allowed."
 
-    except (ValueError, TypeError, OverflowError):
-        return "Error: Invalid or unsupported mathematical expression."
+# ==========================================
+# 3. Load Existing FAISS Database
+# ==========================================
 
-    except SyntaxError:
-        return "Error: Invalid mathematical syntax."
+@lru_cache(maxsize=1)
+def load_vectorstore():
+
+    embeddings = HuggingFaceEmbeddings(
+        model_name=EMBEDDING_MODEL
+    )
+
+    vectorstore = FAISS.load_local(
+        VECTORSTORE_PATH,
+        embeddings,
+        allow_dangerous_deserialization=True
+    )
+
+    return vectorstore
+
+
+# ==========================================
+# 4. Knowledge Search Tool
+# ==========================================
+
+@tool
+def knowledge_search(query: str) -> str:
+    """
+    Search the existing FAISS knowledge base for relevant information.
+
+    Use this tool when the user asks questions about information
+    stored in uploaded PDFs, documents, or the knowledge base.
+
+    Accepts a natural-language query and retrieves the most
+    relevant document chunks.
+
+    Args:
+        query: Natural-language question to search in the knowledge base.
+    """
+
+    try:
+
+        # Load existing FAISS database
+        vectorstore = load_vectorstore()
+
+        # Retrieve relevant document chunks
+        results = vectorstore.similarity_search_with_score(
+            query,
+            k=TOP_K
+        )
+
+        if not results:
+            return "No relevant information found in the knowledge base."
+
+        retrieved_chunks = []
+
+        for doc, score in results:
+
+            content = doc.page_content
+
+            source = doc.metadata.get("source", "Unknown source")
+
+            page = doc.metadata.get("page", "Unknown page")
+
+            retrieved_chunks.append(
+                f"Source: {source}\n"
+                f"Page: {page}\n"
+                f"Content: {content}"
+            )
+
+        return "\n\n---\n\n".join(retrieved_chunks)
+
+    except Exception as e:
+
+        return f"Knowledge search error: {str(e)}"
+
+
+# ==========================================
+# 5. Available Tools
+# ==========================================
+
+tools = [
+    calculator,
+    knowledge_search
+]
