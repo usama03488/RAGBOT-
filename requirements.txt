@@ -2,11 +2,8 @@ streamlit
 langchain
 langchain-community
 langchain-core
-langchain-groq
-langchain-text-splitters
-faiss-cpu
+langchain-huggingface
 sentence-transformers
-torch
-torchvision
+faiss-cpu
 pypdf
 python-dotenv
