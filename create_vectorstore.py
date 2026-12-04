@@ -13,7 +13,7 @@ from langchain_community.vectorstores import FAISS
 # 1. Configuration
 # ==========================================
 
-PDF_PATH = "sample.pdf"
+PDF_PATH = "data/feature_engineering.pdf"
 VECTORSTORE_PATH = "faiss_index"
 
 EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
